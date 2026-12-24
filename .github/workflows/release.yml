@@ -58,28 +58,37 @@ jobs:
           $tag = if ("${{ inputs.tag }}" -eq "") { "v${{ inputs.major }}.${{ inputs.minor }}.${{ inputs.patch }}" } else { "${{ inputs.tag }}" }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
 
+      - name: Fix kuba-zip SHA256 mismatch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          conan download "kuba-zip/0.3.2" --only-recipe -r conancenter
+          $conanDataFile = Get-ChildItem "$env:USERPROFILE\.conan2\p" -Recurse -Filter "conandata.yml" |
+            Where-Object { (Get-Content $_.FullName -Raw) -match '0c33740aec7a3913bca07df360420c19cac5e794e0f602f14f798cb2e6f710e5' } |
+            Select-Object -First 1
+          if ($conanDataFile) {
+            $recipeDir = $conanDataFile.DirectoryName
+            Write-Host "Found broken kuba-zip recipe at: $recipeDir"
+            Remove-Item -Recurse -Force "$env:TEMP\kuba-fix" -ErrorAction SilentlyContinue
+            Copy-Item -Recurse -Force $recipeDir "$env:TEMP\kuba-fix"
+            Remove-Item -Force "$env:TEMP\kuba-fix\conanmanifest.txt" -ErrorAction SilentlyContinue
+            $fixed = (Get-Content "$env:TEMP\kuba-fix\conandata.yml" -Raw) -replace '0c33740aec7a3913bca07df360420c19cac5e794e0f602f14f798cb2e6f710e5', 'ebf489143d89761bec01353d2b3ea74b136ee5426a91a8b5bfbc0b685e49af7b'
+            Set-Content "$env:TEMP\kuba-fix\conandata.yml" $fixed -NoNewline
+            conan remove "kuba-zip/*" -c
+            conan export "$env:TEMP\kuba-fix" --version=0.3.2
+          } else {
+            Write-Host "No old kuba-zip hash found."
+          }
+          $vcxprojPath = "src/_ConanDeps/_ConanDeps.vcxproj"
+          (Get-Content $vcxprojPath -Raw) -replace '--update', '' | Set-Content $vcxprojPath -NoNewline
+          Write-Host "Patched _ConanDeps.vcxproj successfully!"
+
       - name: Build
         shell: pwsh
         run: |
           $versionString = "${{ steps.tag.outputs.tag }}" -replace "^v(?=\d)", ""
           python scripts/publish.py --compiler=ClangCL --platform=x64 --version-major=${{ inputs.major }} --version-minor=${{ inputs.minor }} --version-patch=${{ inputs.patch }} --version-string=$versionString
 
-      - name: Fix kuba-zip SHA256 mismatch
-        shell: pwsh
-        run: |
-          conan download "kuba-zip/0.3.2" --only-recipe -r conancenter
-          $recipeDir = (conan cache path "kuba-zip/0.3.2" | Select-Object -Last 1).Trim()
-          $conanDataPath = Join-Path $recipeDir "conandata.yml"
-          $content = Get-Content $conanDataPath -Raw
-          if ($content -match '0c33740aec7a3913bca07df360420c19cac5e794e0f602f14f798cb2e6f710e5') {
-            Remove-Item -Recurse -Force "$env:TEMP\kuba-fix" -ErrorAction SilentlyContinue
-            Copy-Item -Recurse -Force $recipeDir "$env:TEMP\kuba-fix"
-            Remove-Item -Force "$env:TEMP\kuba-fix\conanmanifest.txt" -ErrorAction SilentlyContinue
-            ($content -replace '0c33740aec7a3913bca07df360420c19cac5e794e0f602f14f798cb2e6f710e5', 'ebf489143d89761bec01353d2b3ea74b136ee5426a91a8b5bfbc0b685e49af7b') | Set-Content "$env:TEMP\kuba-fix\conandata.yml"
-            conan remove "kuba-zip/0.3.2" -c
-            conan export "$env:TEMP\kuba-fix" --version=0.3.2
-            (Get-Content "src/_ConanDeps/_ConanDeps.vcxproj" -Raw) -replace '--update', '' | Set-Content "src/_ConanDeps/_ConanDeps.vcxproj"
-          }
       - name: Package zip
         shell: pwsh
         run: |
