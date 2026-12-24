@@ -58,7 +58,7 @@ jobs:
           $tag = if ("${{ inputs.tag }}" -eq "") { "v${{ inputs.major }}.${{ inputs.minor }}.${{ inputs.patch }}" } else { "${{ inputs.tag }}" }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
 
-      - name: Fix kuba-zip SHA256 mismatch
+      - name: Fix kuba-zip and C++20 deprecation warnings
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -81,7 +81,14 @@ jobs:
           }
           $vcxprojPath = "src/_ConanDeps/_ConanDeps.vcxproj"
           (Get-Content $vcxprojPath -Raw) -replace '--update', '' | Set-Content $vcxprojPath -NoNewline
-          Write-Host "Patched _ConanDeps.vcxproj successfully!"
+
+          $propsPath = "Directory.Build.props"
+          $propsContent = Get-Content $propsPath -Raw
+          if ($propsContent -notmatch '_SILENCE_ALL_CXX20_DEPRECATION_WARNINGS') {
+            $propsContent = $propsContent -replace '<PreprocessorDefinitions>', '<PreprocessorDefinitions>_SILENCE_ALL_CXX20_DEPRECATION_WARNINGS;'
+            Set-Content $propsPath $propsContent -NoNewline
+          }
+          Write-Host "Patched _ConanDeps.vcxproj and Directory.Build.props successfully!"
 
       - name: Build
         shell: pwsh
